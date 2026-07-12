@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "lib-v*"
+  workflow_dispatch:
 
 jobs:
   publish:
