@@ -1,0 +1,545 @@
+VELODIFF
+========
+
+A library and command-line tool for generating diffs of a Git repository,
+respecting .gitignore and providing fine-grained control over which files are
+included.  Written in pure Rust with strong safety guarantees and detailed
+error reporting.
+
+Version: 0.1.0
+License: GPL-3.0
+Repository: https://github.com/mroczect/velodiff
+
+
+TABLE OF CONTENTS
+-----------------
+
+1.  INSTALLATION
+     1.1  Library (Rust dependency)
+     1.2  CLI binary – quick install via script
+     1.3  CLI binary – manual download
+     1.4  Build from source
+     1.5  Verify the installation
+2.  FEATURES OVERVIEW
+3.  QUICK START
+     3.1  Library (Rust)
+     3.2  CLI (Binary)
+4.  CONFIGURATION
+     4.1  Struct DiffOptions
+     4.2  Enum DiffTarget
+     4.3  Enum DiffFormat
+     4.4  Filter Patterns (Include/Exclude)
+5.  LIBRARY API
+     5.1  check_and_write
+     5.2  generate_diff
+     5.3  resolve_repo_root
+     5.4  I/O Utilities (io module)
+     5.5  Path Validation
+     5.6  Types
+6.  COMMAND-LINE INTERFACE (CLI)
+     6.1  Subcommand: check
+     6.2  Subcommand: diff
+     6.3  CLI Examples
+7.  ERROR HANDLING
+     7.1  Struct VelodiffError
+     7.2  Enum ErrorKind
+     7.3  Macro verr!
+8.  FILTERING & GLOB PATTERNS
+9.  SAFETY & VALIDATION
+10. COMPLETE EXAMPLES
+     10.1 Library Example
+     10.2 CLI Example
+11. ARCHITECTURE
+12. CONTRIBUTING
+13. LICENSE
+
+
+=============================================================================
+1. INSTALLATION
+=============================================================================
+
+1.1 Library (Rust dependency)
+
+  Add the following to your Cargo.toml:
+
+    [dependencies]
+    velodiff = { git = "https://github.com/mroczect/velodiff.git",
+                 tag = "v0.1.0" }
+
+  Or use the latest master branch:
+
+    velodiff = { git = "https://github.com/mroczect/velodiff.git" }
+
+  For local development:
+
+    velodiff = { path = "../velodiff" }
+
+
+1.2 CLI binary – quick install via script
+
+  The easiest way to install the `velodiff` binary is through the provided
+  installer script.  It detects your operating system and architecture,
+  downloads the correct pre-built archive, and copies the binary to a
+  directory in your PATH.
+
+    curl -fsSL https://raw.githubusercontent.com/mroczect/velodiff/master/installer.sh | bash
+
+  The script installs into /usr/local/bin by default.  You can customise
+  the directory and release tag:
+
+    bash installer.sh --dir ~/.local/bin
+    bash installer.sh --tag cli-v0.1.0
+
+  For more options run:
+
+    bash installer.sh --help
+
+
+1.3 CLI binary – manual download
+
+  Pre-built binaries for several platforms are attached to every release
+  tagged `cli-v*`.  The following archives are available:
+
+    velodiff-x86_64-linux.tar.gz
+    velodiff-i686-linux.tar.gz
+    velodiff-aarch64-linux.tar.gz
+    velodiff-armv7-linux.tar.gz
+    velodiff-x86_64-macos.tar.gz
+    velodiff-aarch64-macos.tar.gz
+
+  Download a specific release (replace TAG with the desired tag):
+
+    curl -LO https://github.com/mroczect/velodiff/releases/download/TAG/velodiff-x86_64-linux.tar.gz
+    tar -xzf velodiff-x86_64-linux.tar.gz
+    sudo install -m 755 velodiff /usr/local/bin/
+
+  Verify the integrity of the archive with the provided SHA256SUMS file:
+
+    curl -LO https://github.com/mroczect/velodiff/releases/download/TAG/SHA256SUMS
+    sha256sum -c SHA256SUMS 2>&1 | grep velodiff
+
+
+1.4 Build from source
+
+  Requirements: Rust (edition 2021 or later), Git.
+
+    git clone https://github.com/mroczect/velodiff.git
+    cd velodiff
+    cargo build --release
+
+  The binary will be at target/release/velodiff.
+
+  A Makefile is provided for convenience:
+
+    make build          Build release binary
+    make test           Run the test suite
+    make install        Install to /usr/local/bin (requires sudo)
+    make clean          Remove build artifacts
+
+
+1.5 Verify the installation
+
+  Run the following commands and you should see version information or
+  help text:
+
+    velodiff --version
+    velodiff --help
+    velodiff check --help
+
+
+=============================================================================
+2. FEATURES OVERVIEW
+=============================================================================
+
+  +-------------------------------+------------------------------------------+
+  | Feature                       | Description                              |
+  +-------------------------------+------------------------------------------+
+  | Multiple diff targets         | Working dir, staging, unstaged, commits  |
+  | Output formats                | Unified, context, stat, etc. (extensible)|
+  | Include/exclude glob filters  | Fine-grained file selection              |
+  | .gitignore respect            | Automatically skips ignored files        |
+  | Path traversal prevention     | Output files cannot escape the repo      |
+  | Detailed error reporting      | Every error carries source file & line   |
+  | Pure Rust, no unsafe code     | Safe, memory-safe implementation         |
+  | Unix-only (uses /dev/null)    | Designed for Unix-like systems           |
+  | Library + CLI                 | Use as a dependency or a standalone tool |
+  | No commits required           | Works even in fresh repositories         |
+  | Rename detection              | Git -M option supported                  |
+  | Binary file handling          | Can force binary/text mode               |
+  +-------------------------------+------------------------------------------+
+
+
+=============================================================================
+3. QUICK START
+=============================================================================
+
+3.1 Library (Rust)
+
+  use velodiff::{check_and_write, DiffOptions};
+
+  fn main() -> Result<(), velodiff::VelodiffError> {
+      let opts = DiffOptions::default();
+      let output_path = check_and_write(&opts)?;
+      println!("Diff written to {}", output_path.display());
+      Ok(())
+  }
+
+3.2 CLI (Binary)
+
+  # Generate a diff and save to default file (.velodiff_dist.diff)
+  velodiff check
+
+  # Diff staged changes and print to stdout
+  velodiff diff --target staged
+
+
+=============================================================================
+4. CONFIGURATION
+=============================================================================
+
+All settings are controlled through the `DiffOptions` struct. It can be
+constructed directly or via its `Default` implementation.
+
+4.1 Struct DiffOptions
+
+  Field             | Type              | Default                    | Description
+  ------------------|-------------------|----------------------------|--------------------------------------
+  repo_path         | Option<PathBuf>   | None (auto-detect)         | Path to repo root
+  output_file       | Option<PathBuf>   | .velodiff_dist.diff        | Relative path for output file
+  diff_target       | DiffTarget        | WorkingDir                 | What to compare
+  format            | DiffFormat        | Unified                    | Output format
+  include_patterns  | Vec<String>       | empty (include all)        | Glob patterns to include
+  exclude_patterns  | Vec<String>       | empty (exclude none)       | Glob patterns to exclude
+  respect_gitignore | bool              | true                       | Follow .gitignore rules
+  detect_renames    | bool              | true                       | Enable rename/copy detection
+  context_lines     | usize             | 3                          | Context lines (for context format)
+  binary            | Option<bool>      | None (auto-detect)         | Force binary/text handling
+
+Example:
+
+  let opts = DiffOptions {
+      diff_target: DiffTarget::Staged,
+      include_patterns: vec!["src/**.rs".into()],
+      ..Default::default()
+  };
+
+4.2 Enum DiffTarget
+
+  Variant          | Description
+  -----------------|---------------------------------------------------
+  WorkingDir       | Working tree vs HEAD (default)
+  Staged           | Staging area vs HEAD
+  Unstaged         | Working tree vs staging area
+  Commits(String, String) | Compare two commits/branches/tags
+
+4.3 Enum DiffFormat
+
+  Variant          | Description
+  -----------------|---------------------------------------------------
+  Unified          | Standard unified diff (default)
+  Context          | Context diff with N lines of context
+  Normal           | Original diff format
+  Stat             | Only diffstat (files changed, insertions, deletions)
+  UnifiedWithStat  | Unified diff followed by a stat summary
+
+4.4 Filter Patterns (Include/Exclude)
+
+  Include and exclude patterns use globset syntax.  When include patterns
+  are provided, only files matching at least one appear.  Exclude patterns
+  take precedence.  Invalid patterns are silently ignored.
+
+  Examples:
+
+    include_patterns: vec!["src/**.rs".into()],
+    exclude_patterns: vec!["**/tests/**".into(), "*.log".into()],
+
+
+=============================================================================
+5. LIBRARY API
+=============================================================================
+
+The public API is exposed at the crate root.
+
+5.1 check_and_write
+
+  pub fn check_and_write(options: &DiffOptions) -> Result<PathBuf, VelodiffError>
+
+  High-level function that:
+  - Resolves the repository root.
+  - Validates the output path (prevents path traversal).
+  - Generates a diff for the selected target.
+  - Writes the result to the output file.
+  Returns the absolute path of the written file.
+
+5.2 generate_diff
+
+  pub fn generate_diff(
+      options: &DiffOptions,
+      repo_root: &Path,
+      output_rel: &Path,
+  ) -> Result<Vec<u8>, VelodiffError>
+
+  Generates the diff content as raw bytes without writing to disk.
+  `output_rel` is the relative path of the output file (used to
+  exclude itself from the diff). When no file is written, a dummy
+  path may be passed (e.g., ".velodiff_tmp_nonexistent").
+
+5.3 resolve_repo_root
+
+  pub fn resolve_repo_root(options: &DiffOptions) -> Result<PathBuf, VelodiffError>
+
+  Determines the repository root:
+  - If `options.repo_path` is set, validates it with `git rev-parse --git-dir`.
+  - Otherwise, runs `git rev-parse --show-toplevel` from the current directory.
+
+5.4 I/O Utilities (io module)
+
+  write_diff_file(repo_root, output_filename, diff_content) -> Result<PathBuf, VelodiffError>
+      Writes `diff_content` to `repo_root/output_filename` after verifying the
+      path is safe.
+
+  is_safe_relative(path: &Path) -> bool
+      Returns true if the path is relative and contains no `..` components.
+
+5.5 Path Validation
+
+  All output paths must be:
+  - Relative (not absolute like /tmp/out.diff)
+  - Free of parent directory references (../something)
+  This prevents accidental or malicious writes outside the repository.
+
+5.6 Types
+
+  The library re-exports the following types:
+
+    DiffOptions   – full configuration for a diff operation.
+    DiffTarget    – what to compare (WorkingDir, Staged, Unstaged, Commits).
+    DiffFormat    – output format (Unified, Context, Normal, Stat, UnifiedWithStat).
+    ErrorKind     – all possible error variants.
+    VelodiffError – primary error type carrying the kind and a source location.
+
+  All are documented with examples in the source.
+
+
+=============================================================================
+6. COMMAND-LINE INTERFACE (CLI)
+=============================================================================
+
+The binary is named `velodiff` and provides two subcommands: `check` and `diff`.
+
+6.1 Subcommand: check
+
+  Write diff to a file (default: .velodiff_dist.diff)
+
+  Usage:
+    velodiff check [OPTIONS]
+
+  Options:
+    --target <TARGET>            working, staged, unstaged [default: working]
+    --format <FORMAT>            unified, context, normal, stat, unified-with-stat
+                                  [default: unified]
+    --include <PATTERNS>         Comma-separated glob patterns to include
+    --exclude <PATTERNS>         Comma-separated glob patterns to exclude
+    --no-gitignore               Ignore .gitignore rules
+    --no-renames                 Disable rename detection
+    --context-lines <N>          Context lines [default: 3]
+    --binary <BOOL>              true/false, or omit for auto-detect
+    --output <PATH>              Output file (relative) [default: .velodiff_dist.diff]
+    --repo <PATH>                Repository root [default: auto-detect]
+
+6.2 Subcommand: diff
+
+  Print diff to stdout (no file written).
+
+  Usage:
+    velodiff diff [OPTIONS]
+
+  Options:
+    Same as `check` except for `--output` (not applicable).
+
+6.3 CLI Examples
+
+  # Basic usage
+  velodiff check
+
+  # Diff staging area, write to custom file
+  velodiff check --target staged --output staged.patch
+
+  # Print only Rust source file changes, exclude tests
+  velodiff diff --include 'src/**.rs' --exclude '**/tests/**'
+
+  # Ignore .gitignore and disable rename detection
+  velodiff diff --no-gitignore --no-renames
+
+
+=============================================================================
+7. ERROR HANDLING
+=============================================================================
+
+All fallible functions return `Result<T, VelodiffError>`.
+
+7.1 Struct VelodiffError
+
+  Fields:
+    pub kind: ErrorKind          - The specific error variant.
+    pub location: &'static str   - File and line where the error occurred.
+
+  Display format:
+    [src/core.rs:42] Not in a git repository
+
+  This design pinpoints exactly where an error originated, aiding debugging.
+
+7.2 Enum ErrorKind
+
+  Variant              | Description
+  ---------------------|-------------------------------------------------
+  Io(std::io::Error)   | Filesystem I/O failure
+  NotGitRepo           | Not inside a Git repository
+  PathTraversal(PathBuf) | Output path contains '..' or is absolute
+  UnsafeOutputPath(PathBuf) | Output path fails safety check
+  GitCommand { command, exit_code, stderr } | Git process failed
+  GitOutputUtf8 { command, source } | Git output contained invalid UTF-8
+  PathError { file, message } | Generic path-related error
+  NotGitRepoPath(PathBuf) | Provided path is not a Git repo
+  Glob(globset::Error)  | Invalid glob pattern
+  PatchApplyFailed { stderr } | (Future) Patch apply failure
+  NoCommits              | Repository has no commits (required for staged diff)
+  UnknownDiffTarget      | Internal error, should not happen
+
+7.3 Macro verr!
+
+  This macro creates a VelodiffError while automatically capturing
+  the source location using file!() and line!(). It is used internally
+  but also available for users who wish to create errors with location.
+
+  Example:
+    use velodiff::verr;
+    use velodiff::error::ErrorKind;
+    let err = verr!(ErrorKind::NotGitRepo);
+
+
+=============================================================================
+8. FILTERING & GLOB PATTERNS
+=============================================================================
+
+Include and exclude patterns use the `globset` crate syntax.  Patterns are
+matched against paths relative to the repository root.
+
+  - `--include 'src/**.rs'`  : only files matching this pattern
+  - `--exclude '**/tests/**'` : exclude any file matching this pattern
+
+If include patterns are provided, only files matching at least one
+will appear. Exclude patterns take precedence over include patterns.
+Patterns that fail to compile are silently ignored (they do not cause
+the entire operation to fail).
+
+
+=============================================================================
+9. SAFETY & VALIDATION
+=============================================================================
+
+The library is built with a safety-first approach:
+
+  - Path traversal is prevented at multiple levels. The output file path
+    is checked for `..` components and absoluteness before any file I/O.
+  - All `git` commands are executed with controlled arguments; no
+    user-supplied strings are interpolated unsafely.
+  - The codebase contains no `unsafe` blocks.
+  - Binary files are handled via Git's `--binary` flag to avoid data
+    corruption. The behavior can be overridden by the user.
+  - Output files are excluded from the diff to prevent feedback loops.
+  - The library works only on Unix-like systems because it uses
+    `/dev/null` as an empty reference for new files.
+
+Memory safety is guaranteed by Rust's ownership model and the absence
+of `unsafe` code.
+
+
+=============================================================================
+10. COMPLETE EXAMPLES
+=============================================================================
+
+10.1 Library Example
+
+  use velodiff::{check_and_write, DiffOptions, DiffTarget};
+
+  fn main() -> Result<(), velodiff::VelodiffError> {
+      let opts = DiffOptions {
+          diff_target: DiffTarget::Staged,
+          include_patterns: vec!["*.rs".into()],
+          exclude_patterns: vec!["secret.rs".into()],
+          ..Default::default()
+      };
+
+      let path = check_and_write(&opts)?;
+      println!("Diff written to {}", path.display());
+      Ok(())
+  }
+
+10.2 CLI Example
+
+  # Generate a diff of all changes (tracked + untracked) except files in logs/
+  velodiff check --exclude 'logs/**'
+
+  # Print diff of unstaged changes (working vs staging)
+  velodiff diff --target unstaged
+
+
+=============================================================================
+11. ARCHITECTURE
+=============================================================================
+
+The source code is organised into the following modules:
+
+  src/
+    core.rs        – main diff generation logic; calls Git commands.
+    error.rs       – error types (ErrorKind, VelodiffError) and verr! macro.
+    io.rs          – safe file writing and path validation utilities.
+    types.rs       – DiffOptions, DiffTarget, DiffFormat, and Default impl.
+    lib.rs         – crate root; re-exports public API.
+
+  app/
+    cli.rs         – CLI binary built with `clap`.
+
+  tests/
+    test.rs        – integration tests using temporary Git repositories.
+
+The library is synchronous and single-threaded. It does not spawn threads
+or hold any global state, making it easy to embed in larger applications.
+
+
+=============================================================================
+12. CONTRIBUTING
+=============================================================================
+
+Contributions are welcome. Please open an issue or submit a pull request on
+the GitHub repository. Before submitting, ensure your code:
+
+  - Compiles with `cargo check` and `cargo clippy`.
+  - Passes all tests (`cargo test`).
+  - Follows the existing code style (`cargo fmt`).
+
+New features should be accompanied by tests and documentation updates.
+
+
+=============================================================================
+13. LICENSE
+=============================================================================
+
+This project is licensed under the GNU General Public License v3.0
+(GPL-3.0).
+
+  Copyright (C) 2026 mroczect <mroczect@proton.me>
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.

@@ -1,0 +1,89 @@
+name: Docs
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs/**"
+      - "src/**"
+      - "app/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Get latest RawSSG release tag
+        id: rawssg
+        run: |
+          REPO="mroczect/rawssg"
+          TAG=$(curl -sS "https://api.github.com/repos/${REPO}/releases/latest" | jq -r .tag_name)
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            echo "Failed to get release tag"
+            exit 1
+          fi
+          echo "Latest RawSSG release: $TAG"
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Download and install RawSSG
+        run: |
+          curl -fsSL "https://github.com/mroczect/rawssg/releases/download/${{ steps.rawssg.outputs.tag }}/rawssg-ubuntu-latest.tar.gz" -o rawssg.tar.gz
+          tar -xzf rawssg.tar.gz
+          chmod +x rawssg
+          sudo mv rawssg /usr/local/bin/
+          rawssg info
+
+      - name: Set production base URL for velodiff
+        working-directory: docs
+        run: |
+          if [ ! -f config.yaml ]; then
+            echo "ERROR: docs/config.yaml not found"
+            exit 1
+          fi
+          sed -i 's|^base_url:.*|base_url: "https://mroczect.github.io/velodiff/"|' config.yaml
+          echo "Updated config.yaml:"
+          cat config.yaml
+
+      - name: Compile documentation site
+        working-directory: docs
+        run: |
+          rawssg compile
+          if [ ! -d dist ]; then
+            echo "ERROR: dist directory not found after compilation"
+            exit 1
+          fi
+          echo "Build output:"
+          ls -la dist/
+
+      - name: Build cargo doc
+        run: |
+          cargo doc --no-deps --document-private-items
+          mkdir -p docs/dist/api
+          cp -r target/doc/* docs/dist/api/
+          echo "Cargo doc integrated into docs/dist/api/"
+          ls -la docs/dist/api/
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

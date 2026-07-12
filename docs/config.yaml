@@ -1,0 +1,51 @@
+site_name: "Velodiff"
+description: "A library for generating diffs of a Git repository"
+language: "en"
+base_url: "https://mroczect.github.io/velodiff"
+author: "mroczect"
+repo_url: "https://github.com/mroczect/velodiff.git"
+license: "GPL-3.0"
+
+navbar:
+  - label: Home
+    url: index.html
+  - label: Installation
+    url: installation.html
+  - label: Quick Start
+    url: quick-start.html
+  - label: Configuration
+    url: configuration.html
+  - label: Library Usage
+    url: libary_usage.html
+  - label: CLI Usage
+    url: cli_usage.html
+  - label: Full API Reference
+    url: full_api_reference.html
+  - label: Crate Docs
+    url: api/velodiff/index.html
+  - label: About
+    url: about.html
+  - label: License
+    url: license.html
+
+sidebar:
+  - label: Home
+    url: index.html
+  - label: Installation
+    url: installation.html
+  - label: Quick Start
+    url: quick-start.html
+  - label: Configuration
+    url: configuration.html
+  - label: Library Usage
+    url: libary_usage.html
+  - label: CLI Usage
+    url: cli_usage.html
+  - label: Full API Reference
+    url: full_api_reference.html
+  - label: Crate Docs
+    url: api/velodiff/index.html
+  - label: About
+    url: about.html
+  - label: License
+    url: license.html
