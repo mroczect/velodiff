@@ -7,28 +7,14 @@ on:
       - "cli-v*"
 
 jobs:
-  # ------------------------------------------------------------------
-  # Build CLI binaries for multiple targets
-  # ------------------------------------------------------------------
   build-cli:
     strategy:
-      fail-fast: false # jangan batalkan semua jika satu gagal, agar bisa debug paralel
+      fail-fast: false
       matrix:
         include:
-          # Linux targets
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: velodiff-x86_64-linux
-          - os: ubuntu-latest
-            target: i686-unknown-linux-gnu
-            artifact: velodiff-i686-linux
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-            artifact: velodiff-aarch64-linux
-          - os: ubuntu-latest
-            target: armv7-unknown-linux-gnueabihf
-            artifact: velodiff-armv7-linux
-          # macOS targets
           - os: macos-latest
             target: x86_64-apple-darwin
             artifact: velodiff-x86_64-macos
@@ -45,8 +31,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ---------- Debug: tampilkan informasi lingkungan ----------
-      - name: Dump environment info
+      - name: Dump environment info (debug)
         run: |
           set -x
           uname -a
@@ -56,41 +41,16 @@ jobs:
           echo "Target: ${{ matrix.target }}"
           echo "Artifact name: ${{ env.ARTIFACT_NAME }}"
 
-      # ---------- Pasang toolchain Rust dan target ----------
       - name: Install Rust toolchain and target
         run: |
           rustup update stable
           rustup default stable
           rustup target add ${{ matrix.target }}
-          rustup target list | grep installed
 
-      # ---------- Pasang cross-compiler (hanya Linux) ----------
-      - name: Install Linux cross-compilation toolchain (i686)
-        if: matrix.target == 'i686-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-multilib
-
-      - name: Install Linux cross-compilation toolchain (ARM64)
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
-
-      - name: Install Linux cross-compilation toolchain (ARMv7)
-        if: matrix.target == 'armv7-unknown-linux-gnueabihf'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-linux-gnueabihf
-          echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc" >> $GITHUB_ENV
-
-      # ---------- Build ----------
       - name: Build release binary
         run: |
           set -x
           cargo build --release --target ${{ matrix.target }}
-          # Pastikan binary ada
           BINARY_PATH="./target/${{ matrix.target }}/release/${BINARY_NAME}"
           if [ ! -f "$BINARY_PATH" ]; then
             echo "ERROR: Binary not found at ${BINARY_PATH}"
@@ -99,9 +59,7 @@ jobs:
           file "$BINARY_PATH" || true
           ls -lh "$BINARY_PATH"
 
-      # ---------- Smoke test (hanya untuk native) ----------
       - name: Smoke test
-        if: runner.os == 'Linux' && matrix.target == 'x86_64-unknown-linux-gnu' || runner.os == 'macOS' && matrix.target == 'x86_64-apple-darwin'
         run: |
           BINARY_PATH="./target/${{ matrix.target }}/release/${BINARY_NAME}"
           output=$("$BINARY_PATH" check --help)
@@ -109,10 +67,8 @@ jobs:
             echo "ERROR: Smoke test failed"
             exit 1
           fi
-          echo "Smoke test OK:"
-          echo "$output"
+          echo "Smoke test OK"
 
-      # ---------- Pengemasan ----------
       - name: Package binary
         run: |
           mkdir -p upload
@@ -127,9 +83,6 @@ jobs:
           name: ${{ env.ARTIFACT_NAME }}
           path: ${{ env.ARTIFACT_NAME }}.tar.gz
 
-  # ------------------------------------------------------------------
-  # Generate installer script
-  # ------------------------------------------------------------------
   generate-installer:
     needs: build-cli
     runs-on: ubuntu-latest
@@ -154,24 +107,19 @@ jobs:
           case "$OS" in
               Linux)
                   case "$ARCH" in
-                      x86_64)  PLATFORM="x86_64-linux" ;;
-                      i686)    PLATFORM="i686-linux" ;;
-                      aarch64) PLATFORM="aarch64-linux" ;;
-                      armv7l)  PLATFORM="armv7-linux" ;;
-                      *)       echo "Unsupported architecture: $ARCH"; exit 1 ;;
+                      x86_64) PLATFORM="x86_64-linux" ;;
+                      *)      echo "Unsupported architecture: $ARCH"; exit 1 ;;
                   esac
                   ;;
               Darwin)
                   case "$ARCH" in
-                      x86_64)  PLATFORM="x86_64-macos" ;;
-                      arm64)   PLATFORM="aarch64-macos" ;;
-                      *)       echo "Unsupported architecture: $ARCH"; exit 1 ;;
+                      x86_64) PLATFORM="x86_64-macos" ;;
+                      arm64)  PLATFORM="aarch64-macos" ;;
+                      *)      echo "Unsupported architecture: $ARCH"; exit 1 ;;
                   esac
                   ;;
               *)
-                  echo "Unsupported OS: $OS"
-                  exit 1
-                  ;;
+                  echo "Unsupported OS: $OS"; exit 1 ;;
           esac
 
           RELEASE_TAG="__RELEASE_TAG__"
@@ -208,9 +156,6 @@ jobs:
           name: installer
           path: installer.sh
 
-  # ------------------------------------------------------------------
-  # Create GitHub Release with binaries + installer
-  # ------------------------------------------------------------------
   release:
     if: startsWith(github.ref, 'refs/tags/cli-v') || github.event_name == 'workflow_dispatch'
     needs: [build-cli, generate-installer]
@@ -255,12 +200,13 @@ jobs:
             ## Velodiff CLI Release ${{ github.ref_name }}
 
             Pre-built binaries for:
-            - Linux (x86_64, i686, ARM64, ARMv7)
-            - macOS (x86_64, Apple Silicon)
+            - Linux (x86_64)
+            - macOS (Intel x86_64, Apple Silicon arm64)
 
             ### Quick install
             ```bash
             curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/installer.sh | bash
+            ```
 
             ### SHA256 Checksums
             See `SHA256SUMS` for integrity verification.
