@@ -12,35 +12,29 @@ jobs:
   # ------------------------------------------------------------------
   build-cli:
     strategy:
-      fail-fast: true
+      fail-fast: false # jangan batalkan semua jika satu gagal, agar bisa debug paralel
       matrix:
         include:
           # Linux targets
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: velodiff-x86_64-linux
-            cross: false
           - os: ubuntu-latest
             target: i686-unknown-linux-gnu
             artifact: velodiff-i686-linux
-            cross: true
           - os: ubuntu-latest
             target: aarch64-unknown-linux-gnu
             artifact: velodiff-aarch64-linux
-            cross: true
           - os: ubuntu-latest
             target: armv7-unknown-linux-gnueabihf
             artifact: velodiff-armv7-linux
-            cross: true
           # macOS targets
           - os: macos-latest
             target: x86_64-apple-darwin
             artifact: velodiff-x86_64-macos
-            cross: false
           - os: macos-latest
             target: aarch64-apple-darwin
             artifact: velodiff-aarch64-macos
-            cross: false
 
     runs-on: ${{ matrix.os }}
     env:
@@ -51,51 +45,81 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
+      # ---------- Debug: tampilkan informasi lingkungan ----------
+      - name: Dump environment info
+        run: |
+          set -x
+          uname -a
+          rustup show
+          cargo --version
+          rustc --version
+          echo "Target: ${{ matrix.target }}"
+          echo "Artifact name: ${{ env.ARTIFACT_NAME }}"
+
+      # ---------- Pasang toolchain Rust dan target ----------
+      - name: Install Rust toolchain and target
         run: |
           rustup update stable
           rustup default stable
           rustup target add ${{ matrix.target }}
+          rustup target list | grep installed
 
-      # ---------- Install cross-compilation dependencies (Linux only) ----------
-      - name: Install cross-compilation toolchain (Linux i686)
+      # ---------- Pasang cross-compiler (hanya Linux) ----------
+      - name: Install Linux cross-compilation toolchain (i686)
         if: matrix.target == 'i686-unknown-linux-gnu'
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-multilib
 
-      - name: Install cross-compilation toolchain (Linux ARM64)
+      - name: Install Linux cross-compilation toolchain (ARM64)
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
 
-      - name: Install cross-compilation toolchain (Linux ARMv7)
+      - name: Install Linux cross-compilation toolchain (ARMv7)
         if: matrix.target == 'armv7-unknown-linux-gnueabihf'
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-arm-linux-gnueabihf
+          echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc" >> $GITHUB_ENV
 
       # ---------- Build ----------
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
-
-      # ---------- Smoke test (only on native architecture) ----------
-      - name: Smoke test (native only)
-        if: matrix.cross == false
         run: |
-          output=$("./target/${{ matrix.target }}/release/$BINARY_NAME" check --help)
+          set -x
+          cargo build --release --target ${{ matrix.target }}
+          # Pastikan binary ada
+          BINARY_PATH="./target/${{ matrix.target }}/release/${BINARY_NAME}"
+          if [ ! -f "$BINARY_PATH" ]; then
+            echo "ERROR: Binary not found at ${BINARY_PATH}"
+            exit 1
+          fi
+          file "$BINARY_PATH" || true
+          ls -lh "$BINARY_PATH"
+
+      # ---------- Smoke test (hanya untuk native) ----------
+      - name: Smoke test
+        if: runner.os == 'Linux' && matrix.target == 'x86_64-unknown-linux-gnu' || runner.os == 'macOS' && matrix.target == 'x86_64-apple-darwin'
+        run: |
+          BINARY_PATH="./target/${{ matrix.target }}/release/${BINARY_NAME}"
+          output=$("$BINARY_PATH" check --help)
           if [ -z "$output" ]; then
             echo "ERROR: Smoke test failed"
             exit 1
           fi
+          echo "Smoke test OK:"
+          echo "$output"
 
-      # ---------- Package binary ----------
+      # ---------- Pengemasan ----------
       - name: Package binary
         run: |
           mkdir -p upload
-          cp "./target/${{ matrix.target }}/release/$BINARY_NAME" upload/
+          BINARY_PATH="./target/${{ matrix.target }}/release/${BINARY_NAME}"
+          cp "$BINARY_PATH" upload/
           tar -czf "$ARTIFACT_NAME.tar.gz" -C upload "$BINARY_NAME"
+          ls -lh "$ARTIFACT_NAME.tar.gz"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -114,6 +138,9 @@ jobs:
       RELEASE_TAG: ${{ github.ref_name }}
       REPO: ${{ github.repository }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Create installer.sh
         run: |
           cat << 'EOF' > installer.sh
@@ -170,7 +197,7 @@ jobs:
           EOF
           chmod +x installer.sh
 
-      - name: Inject placeholders into installer
+      - name: Inject placeholders
         run: |
           sed -i "s|__RELEASE_TAG__|${RELEASE_TAG}|g" installer.sh
           sed -i "s|__GITHUB_REPOSITORY__|${REPO}|g" installer.sh
@@ -191,11 +218,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
 
-      - name: Display artifact structure
-        run: ls -R
+      - name: Debug artifact structure
+        run: find . -type f | sort
 
       - name: Collect release assets
         run: |
@@ -231,7 +261,6 @@ jobs:
             ### Quick install
             ```bash
             curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/installer.sh | bash
-            ```
 
             ### SHA256 Checksums
             See `SHA256SUMS` for integrity verification.
